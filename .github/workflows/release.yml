@@ -105,7 +105,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "v${{ needs.build.outputs.version }}"
-          if (gh release view $tag 2>$null) {
+          if (gh release view $tag --repo "${{ github.repository }}" 2>$null) {
             Write-Host "Release $tag already exists, skipping."
             exit 0
           }
@@ -113,6 +113,7 @@ jobs:
             "release-assets\Nexory Crosshair.exe#Nexory Crosshair.exe" `
             "release-assets\NexoryCrosshairSetup.exe" `
             "release-assets\SHA256SUMS.txt" `
+            --repo "${{ github.repository }}" `
             --target "${{ github.sha }}" `
             --title "Nexory Crosshair $tag" `
             --generate-notes
