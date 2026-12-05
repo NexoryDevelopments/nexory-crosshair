@@ -1,0 +1,41 @@
+// Resource 1 is the executable icon. Explorer and the taskbar use it, and GPUI loads it as the
+// settings window's icon. Regenerate assets/icon.ico with `cargo run --example render_icons`.
+1 ICON "assets/icon.ico"
+
+#ifndef VER_MAJOR
+#define VER_MAJOR 0
+#define VER_MINOR 1
+#define VER_PATCH 0
+#endif
+
+#define NEXORY_STR_HELPER(x) #x
+#define NEXORY_STR(x) NEXORY_STR_HELPER(x)
+#define NEXORY_VER_STRING NEXORY_STR(VER_MAJOR) "." NEXORY_STR(VER_MINOR) "." NEXORY_STR(VER_PATCH) ".0\0"
+
+1 VERSIONINFO
+FILEVERSION     VER_MAJOR,VER_MINOR,VER_PATCH,0
+PRODUCTVERSION  VER_MAJOR,VER_MINOR,VER_PATCH,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          0x40004L
+FILETYPE        0x1L
+FILESUBTYPE     0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName",      "Nexory Developments\0"
+            VALUE "FileDescription",  "Nexory Crosshair\0"
+            VALUE "FileVersion",      NEXORY_VER_STRING
+            VALUE "InternalName",     "Nexory Crosshair\0"
+            VALUE "OriginalFilename", "Nexory Crosshair.exe\0"
+            VALUE "ProductName",      "Nexory Crosshair\0"
+            VALUE "ProductVersion",   NEXORY_VER_STRING
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

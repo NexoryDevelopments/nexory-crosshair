@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Nexory Crosshair mark for small UI (title bar): double-ring mark, centered. -->
+  <g transform="translate(128 128) scale(0.285)" fill="#F7F6F3" stroke="#F7F6F3">
+    <g fill="none">
+      <circle r="204" stroke-width="62"/>
+      <path stroke-width="42" d="M349.00 -68.00A355.6 355.6 0 0 0 68.00 -349.00M-349.00 -68.00A355.6 355.6 0 0 1 -68.00 -349.00M-349.00 68.00A355.6 355.6 0 0 0 -68.00 349.00M349.00 68.00A355.6 355.6 0 0 1 68.00 349.00"/>
+    </g>
+    <g stroke="none">
+      <circle r="44"/>
+      <rect x="-28" y="-424" width="56" height="320"/>
+      <rect x="-28" y="104" width="56" height="320"/>
+      <rect x="-424" y="-28" width="320" height="56"/>
+      <rect x="104" y="-28" width="320" height="56"/>
+    </g>
+  </g>
+</svg>

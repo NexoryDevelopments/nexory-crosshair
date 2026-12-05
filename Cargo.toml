@@ -1,0 +1,80 @@
+[package]
+name = "nexory-crosshair"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Lightweight, injection-free crosshair overlay for Windows"
+license = "GPL-3.0-or-later"
+readme = "README.md"
+repository = "https://github.com/NexoryDevelopments/nexory-crosshair"
+keywords = ["crosshair", "overlay", "windows", "gaming", "counter-strike"]
+categories = ["games", "gui"]
+publish = false
+build = "build.rs"
+
+[features]
+default = ["settings-ui"]
+# The GPUI settings editor. It runs in a separate process (`--settings`), so the overlay
+# process never initialises a GPU context or font system. Build with
+# `--no-default-features` for a ~2 MB binary that edits config.toml in Notepad instead.
+settings-ui = ["dep:gpui-kit"]
+
+[dependencies]
+anyhow = "1.0.105"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+toml = "1.2.3"
+
+# Only the three raster formats we need (no rayon, jpeg, tiff, avif, ...).
+image = { version = "0.25.10", default-features = false, features = ["png", "webp", "gif"] }
+# SVG rasteriser; its tiny-skia re-export also draws the CS vector geometry. Version 0.49 matches
+# gpui-component so only one copy of resvg/usvg is linked, and default-features = false keeps
+# fontdb/text completely out of `--no-default-features` builds.
+resvg = { version = "0.49.0", default-features = false }
+
+tray-icon = { version = "0.28.0", default-features = false }
+muda = { version = "0.22.1", default-features = false }
+global-hotkey = "0.11.0"
+
+# Desktop UI toolkit used for the settings window (only Windows-relevant features enabled).
+gpui-kit = { version = "0.12.0", optional = true, default-features = false, features = ["gpui-pre", "component", "assets"] }
+
+windows-sys = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_qualifications = "warn"
+
+[lints.clippy]
+borrow_as_ptr = "warn"
+semicolon_if_nothing_returned = "warn"
+undocumented_unsafe_blocks = "warn"
+use_self = "warn"
+
+[profile.release]
+# Size-optimised: rendering runs only on user changes (not per frame), so smaller code shrinks
+# both the binary/installer download and resident working-set pages.
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Image and SVG decoding are painfully slow unoptimised; keep our own crate debuggable.
+[profile.dev.package."*"]
+opt-level = 2

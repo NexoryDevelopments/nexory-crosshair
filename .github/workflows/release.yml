@@ -1,0 +1,116 @@
+# Builds Nexory Crosshair.exe and NexoryCrosshairSetup.exe and creates a draft GitHub Release
+# for tagged versions (v*).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build binary and installer
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Read and validate version
+        id: meta
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$version") {
+            throw "Tag '${{ github.ref_name }}' does not match Cargo.toml version '$version'."
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Run quality gates
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo clippy --all-targets --locked --no-default-features -- -D warnings
+          cargo test --locked
+          cargo test --locked --no-default-features
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Stage portable binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target\release\nexory-crosshair.exe" "dist\Nexory Crosshair.exe"
+
+      - name: Compile Inno Setup installer
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup (ISCC.exe) not found." }
+          $binary = (Resolve-Path "dist\Nexory Crosshair.exe").Path
+          $outDir = Join-Path $PWD "dist"
+          & $iscc `
+            "/DAppVersion=${{ steps.meta.outputs.version }}" `
+            "/DBinaryPath=$binary" `
+            "/DOutputDir=$outDir" `
+            "installer\nexory-crosshair.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          Set-Location dist
+          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Path SHA256SUMS.txt -Encoding ascii
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: nexory-crosshair-${{ steps.meta.outputs.version }}
+          path: |
+            dist/Nexory Crosshair.exe
+            dist/NexoryCrosshairSetup.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    name: Create draft GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: nexory-crosshair-${{ needs.build.outputs.version }}
+          path: release-assets
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag `
+            "release-assets\Nexory Crosshair.exe#Nexory Crosshair.exe" `
+            "release-assets\NexoryCrosshairSetup.exe" `
+            "release-assets\SHA256SUMS.txt" `
+            --draft `
+            --title "Nexory Crosshair $tag" `
+            --generate-notes

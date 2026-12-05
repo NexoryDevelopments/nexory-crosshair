@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 840">
+  <!-- Nexory Crosshair mark, full detail. Monochrome: UI tints it. -->
+  <g transform="translate(420 420)" fill="#F7F6F3" stroke="#F7F6F3">
+    <g fill="none">
+      <circle r="219.5" stroke-width="41"/>
+      <path stroke-width="15" d="M341.44 -41.92A344 344 0 0 0 41.92 -341.44M-341.44 -41.92A344 344 0 0 1 -41.92 -341.44M-341.44 41.92A344 344 0 0 0 -41.92 341.44M341.44 41.92A344 344 0 0 1 41.92 341.44"/>
+    </g>
+    <g stroke="none">
+      <circle r="20"/>
+      <rect x="-7.5" y="-411" width="15" height="335"/>
+      <rect x="-7.5" y="76" width="15" height="335"/>
+      <rect x="-411" y="-7.5" width="335" height="15"/>
+      <rect x="76" y="-7.5" width="335" height="15"/>
+    </g>
+  </g>
+</svg>

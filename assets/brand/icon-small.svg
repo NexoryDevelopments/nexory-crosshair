@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- App/tray icon, 20-32 px: Graphite tile + double-ring mark tuned for small sizes, centered. -->
+  <rect width="256" height="256" rx="56" fill="#141413"/>
+  <g transform="translate(128 128) scale(0.27)" fill="#F7F6F3" stroke="#F7F6F3">
+    <g fill="none">
+      <circle r="212" stroke-width="66"/>
+      <path stroke-width="38" d="M348.72 -58.02A353.5 353.5 0 0 0 58.02 -348.72M-348.72 -58.02A353.5 353.5 0 0 1 -58.02 -348.72M-348.72 58.02A353.5 353.5 0 0 0 -58.02 348.72M348.72 58.02A353.5 353.5 0 0 1 58.02 348.72"/>
+    </g>
+    <g stroke="none">
+      <circle r="36"/>
+      <rect x="-20" y="-415" width="40" height="319"/>
+      <rect x="-20" y="96" width="40" height="319"/>
+      <rect x="-415" y="-20" width="319" height="40"/>
+      <rect x="96" y="-20" width="319" height="40"/>
+    </g>
+  </g>
+</svg>

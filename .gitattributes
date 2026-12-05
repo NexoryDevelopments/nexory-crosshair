@@ -1,0 +1,4 @@
+# Normalise text files to LF in the repository and on checkout.
+* text=auto eol=lf
+*.ico binary
+*.png binary
