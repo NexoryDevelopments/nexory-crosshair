@@ -21,6 +21,7 @@ mod settings;
 #[cfg(any(feature = "settings-ui", test))]
 mod share_code;
 mod tray;
+mod updates;
 mod win;
 
 use std::process::ExitCode;
@@ -36,6 +37,10 @@ fn main() -> ExitCode {
                 eprintln!("{e:#}");
                 ExitCode::FAILURE
             }
+        },
+        Some("--check-updates") => match updates::check_now() {
+            Some(_) => ExitCode::SUCCESS,
+            None => ExitCode::FAILURE,
         },
         Some("--settings") => {
             run_settings();

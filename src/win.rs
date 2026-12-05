@@ -4,10 +4,12 @@ use std::os::windows::ffi::OsStrExt as _;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HMODULE, HWND,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HMODULE, HWND, RPC_E_CHANGED_MODE, S_FALSE,
+    S_OK,
 };
+use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
@@ -106,6 +108,66 @@ pub fn shell_open(path: &Path) {
             SW_SHOWNORMAL,
         )
     };
+}
+
+struct StaComGuard(bool);
+
+impl StaComGuard {
+    fn init() -> Result<Self> {
+        // SAFETY: Initializes COM apartment state on the current thread; paired with `CoUninitialize` in `Drop`.
+        let hr = unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) };
+        if hr == S_OK || hr == S_FALSE {
+            Ok(Self(true))
+        } else if hr == RPC_E_CHANGED_MODE {
+            Ok(Self(false))
+        } else {
+            bail!("COM initialization failed (HRESULT 0x{:08X})", hr as u32);
+        }
+    }
+}
+
+impl Drop for StaComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: Matches the successful `CoInitializeEx` call on this thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+fn https_url(value: &str) -> Result<url::Url> {
+    let url = url::Url::parse(value).map_err(|_| anyhow!("Invalid link"))?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        bail!("Only HTTPS links without credentials can be opened");
+    }
+    Ok(url)
+}
+
+/// Opens a validated HTTPS link in the default browser without spawning a shell process.
+pub fn open_https_url(value: &str) -> Result<()> {
+    let url = https_url(value)?;
+    let _com = StaComGuard::init()?;
+    let verb = wide("open");
+    let target = wide(url.as_str());
+    // SAFETY: `verb` and `target` are NUL-terminated UTF-16; COM is initialized on this thread.
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) <= 32 {
+        bail!("Windows could not open the link (code {})", result as isize);
+    }
+    Ok(())
 }
 
 pub fn message_box(title: &str, text: &str) {
@@ -299,4 +361,47 @@ pub fn startup_enabled() -> bool {
 #[cfg(feature = "settings-ui")]
 pub fn set_startup_enabled(enabled: bool) -> Result<()> {
     startup::set_enabled(enabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sta_com_guard_handles_fresh_sta_and_mta_threads() {
+        let sta = std::thread::spawn(|| {
+            let guard = StaComGuard::init().unwrap();
+            assert!(guard.0);
+        });
+        sta.join().unwrap();
+
+        let mta = std::thread::spawn(|| {
+            use windows_sys::Win32::System::Com::COINIT_MULTITHREADED;
+            // SAFETY: Initializes MTA COM on this dedicated test thread and uninitializes before exit.
+            let hr = unsafe { CoInitializeEx(null(), COINIT_MULTITHREADED as u32) };
+            assert!(hr == S_OK || hr == S_FALSE);
+            {
+                let guard = StaComGuard::init().unwrap();
+                assert!(!guard.0);
+            }
+            // SAFETY: Matches the `CoInitializeEx` call above on this thread.
+            unsafe { CoUninitialize() };
+        });
+        mta.join().unwrap();
+    }
+
+    #[test]
+    fn shell_links_must_be_plain_https() {
+        assert!(https_url("https://github.com/NexoryDevelopments/nexory-crosshair").is_ok());
+        for bad in [
+            "http://example.com/",
+            "file:///C:/Windows/System32/cmd.exe",
+            "ms-settings:privacy",
+            "https://user:pass@example.com/",
+            r"C:\Windows\System32\calc.exe",
+            "\"https://example.com\" /select,C:\\",
+        ] {
+            assert!(open_https_url(bad).is_err(), "{bad}");
+        }
+    }
 }

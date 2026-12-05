@@ -13,10 +13,11 @@ use crate::games::{self, Detector, Focus};
 use crate::hotkeys::{Action, Hotkeys};
 use crate::overlay::{
     self, Monitor, Overlay, TIMER_GIF, TIMER_SAVE, WM_APP_CATALOG, WM_APP_DISPLAY,
-    WM_APP_FOREGROUND, WM_APP_OPEN_SETTINGS, WM_APP_RELOAD,
+    WM_APP_FOREGROUND, WM_APP_OPEN_SETTINGS, WM_APP_RELOAD, WM_APP_UPDATE,
 };
 use crate::render::{self, Content};
 use crate::tray::{self, Tray, TrayCommand};
+use crate::updates;
 use crate::win;
 
 const OVERLAY_MUTEX: &str = "Local\\NexoryCrosshair.Overlay";
@@ -58,6 +59,7 @@ pub fn run() -> Result<()> {
         content: None,
         content_key: None,
         monitor,
+        update: None,
         save_pending: false,
         quit: false,
     };
@@ -110,6 +112,7 @@ struct App {
     content: Option<Content>,
     content_key: Option<String>,
     monitor: Monitor,
+    update: Option<updates::Status>,
     save_pending: bool,
     quit: bool,
 }
@@ -156,6 +159,12 @@ impl App {
                 self.detector.forget();
                 self.update_focus();
             }
+            WM_APP_UPDATE => {
+                if self.cfg.check_for_updates {
+                    self.update = updates::cached_status(&updates::cache_path());
+                    self.refresh_tray();
+                }
+            }
             _ => return false,
         }
         true
@@ -166,6 +175,12 @@ impl App {
         self.errors.hotkeys = self.hotkeys.bind(&self.cfg.hotkeys);
         if self.cfg.auto_show.enabled && self.cfg.auto_show.discord_catalog {
             games::refresh_catalog_in_background(WM_APP_CATALOG);
+        }
+        if self.cfg.check_for_updates {
+            self.update = updates::cached_status(&updates::cache_path());
+            updates::refresh_in_background(WM_APP_UPDATE);
+        } else {
+            self.update = None;
         }
         self.focus = self.classify_focus();
         self.load_content(false);
@@ -211,10 +226,19 @@ impl App {
     fn with_tray_status(&self, f: impl FnOnce(tray::Status<'_>)) {
         let problem = self.errors.summary();
         let activity = self.activity();
+        let update_available = self
+            .update
+            .as_ref()
+            .filter(|_| self.cfg.check_for_updates)
+            .and_then(|status| match status {
+                updates::Status::Available { version, .. } => Some(version.as_str()),
+                updates::Status::UpToDate => None,
+            });
         f(tray::Status {
             problem: problem.as_deref(),
             activity: activity.as_deref(),
             config_invalid: self.errors.config.is_some(),
+            update_available,
         });
     }
 
@@ -367,6 +391,13 @@ impl App {
             TrayCommand::Reload => {
                 self.content_key = None;
                 self.reload_from_disk();
+            }
+            TrayCommand::OpenUpdate => {
+                if self.cfg.check_for_updates
+                    && let Some(status) = &self.update
+                {
+                    let _ = updates::open_release(status);
+                }
             }
             TrayCommand::Quit => {
                 self.quit = true;

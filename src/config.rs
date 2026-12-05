@@ -19,6 +19,7 @@ pub struct Config {
     pub visible: bool,
     pub follow_active_monitor: bool,
     pub start_minimized: bool,
+    pub check_for_updates: bool,
     pub active: Selected,
     pub hotkeys: Hotkeys,
     pub auto_show: AutoShow,
@@ -110,6 +111,7 @@ impl Default for Config {
             visible: true,
             follow_active_monitor: true,
             start_minimized: true,
+            check_for_updates: false,
             active: Selected::Preset {
                 id: presets::all()[0].id.into(),
             },

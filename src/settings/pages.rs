@@ -17,6 +17,7 @@ use gpui_kit::{
 
 use crate::games;
 use crate::hotkeys;
+use crate::updates;
 use crate::win;
 
 use super::layout::{Note, card, label, muted, page_column, row};
@@ -109,6 +110,22 @@ impl SettingsView {
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         let on = *on;
                         this.edit(cx, |cfg| cfg.start_minimized = on);
+                    })),
+                cx,
+            ))
+            .child(row(
+                label(
+                    "Check for updates on launch",
+                    Note::Hint(
+                        "Checks GitHub once when the app starts. Nothing about you is sent.".into(),
+                    ),
+                    cx,
+                ),
+                Switch::new("check-for-updates")
+                    .checked(self.draft.check_for_updates)
+                    .accessibility_label("Check for updates on launch")
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.set_check_for_updates(*on, cx);
                     })),
                 cx,
             ))
@@ -298,6 +315,36 @@ impl SettingsView {
             (_, Status::Held(reason)) => (format!("Not applied: {reason}").into(), theme.warning),
             (_, Status::Failed(reason)) => (reason.clone(), theme.danger),
         };
+        let dot = |color: Hsla| div().size_1p5().rounded_full().bg(color);
+        let update_status: Option<AnyElement> = match self
+            .update
+            .as_ref()
+            .filter(|_| self.draft.check_for_updates)
+        {
+            Some(updates::Status::UpToDate) => Some(
+                h_flex()
+                    .gap_1p5()
+                    .text_color(theme.muted_foreground)
+                    .child(dot(theme.success))
+                    .child("Up to date")
+                    .into_any_element(),
+            ),
+            Some(updates::Status::Available { version, .. }) => Some(
+                Button::new("update-available")
+                    .ghost()
+                    .xsmall()
+                    .tooltip(format!("Open v{version} on GitHub"))
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .child(dot(theme.warning))
+                            .child("New version available"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.open_update_release(cx)))
+                    .into_any_element(),
+            ),
+            None => None,
+        };
         h_flex()
             .flex_none()
             .w_full()
@@ -315,6 +362,18 @@ impl SettingsView {
                     .text_color(color)
                     .truncate()
                     .child(text),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_3()
+                    .text_xs()
+                    .children(update_status)
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("v{}", updates::VERSION)),
+                    ),
             )
             .when(self.load_error.is_some(), |bar| {
                 bar.child(

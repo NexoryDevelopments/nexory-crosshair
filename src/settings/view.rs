@@ -16,7 +16,8 @@ use gpui_kit::{
 use crate::config::{self, Config, Crosshair, MAX_OFFSET, Placement, Selected, Source};
 use crate::design::{Design, Rgb};
 use crate::hotkeys;
-use crate::overlay::WM_APP_RELOAD;
+use crate::overlay::{WM_APP_RELOAD, WM_APP_UPDATE};
+use crate::updates;
 use crate::win;
 
 use super::designer::DesignControls;
@@ -116,6 +117,8 @@ pub struct SettingsView {
     pub(super) load_error: Option<SharedString>,
     pub(super) start_with_windows: bool,
     pub(super) startup_error: Option<SharedString>,
+    pub(super) update: Option<updates::Status>,
+    update_task: Option<Task<()>>,
     pub(super) page: Page,
     pub(super) fields: Fields,
     pub(super) design: DesignControls,
@@ -209,6 +212,8 @@ impl SettingsView {
             load_error,
             start_with_windows: win::startup_enabled(),
             startup_error: None,
+            update: None,
+            update_task: None,
             page: Page::Crosshair,
             fields,
             design,
@@ -229,6 +234,7 @@ impl SettingsView {
         };
         view.sync_fields(window, cx);
         view.refresh_preview();
+        view.sync_update_check(cx);
         view
     }
 
@@ -459,6 +465,7 @@ impl SettingsView {
             self.design.reset();
             self.sync_fields(window, cx);
             self.refresh_preview();
+            self.sync_update_check(cx);
             cx.notify();
         }
     }
@@ -468,6 +475,7 @@ impl SettingsView {
         self.design.reset();
         self.sync_fields(window, cx);
         self.refresh_preview();
+        self.sync_update_check(cx);
         self.schedule_apply(cx);
         cx.notify();
     }
@@ -612,6 +620,54 @@ impl SettingsView {
             }
         }
         cx.notify();
+    }
+
+    pub(super) fn set_check_for_updates(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.edit(cx, |cfg| cfg.check_for_updates = on);
+        self.sync_update_check(cx);
+    }
+
+    fn sync_update_check(&mut self, cx: &mut Context<Self>) {
+        if self.draft.check_for_updates {
+            if self.update.is_none() && self.update_task.is_none() {
+                self.start_update_check(cx);
+            }
+        } else {
+            self.update_task = None;
+            self.update = None;
+        }
+    }
+
+    fn start_update_check(&mut self, cx: &mut Context<Self>) {
+        self.update = updates::cached_status(&updates::cache_path());
+        self.update_task = Some(cx.spawn(async move |this, cx| {
+            let status = cx
+                .background_executor()
+                .spawn(async { updates::check_now() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.update_task = None;
+                if this.draft.check_for_updates {
+                    this.update = status;
+                    if this.update.is_some() {
+                        win::post_to_overlay(WM_APP_UPDATE);
+                    }
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub(super) fn open_update_release(&mut self, cx: &mut Context<Self>) {
+        if !self.draft.check_for_updates {
+            return;
+        }
+        if let Some(status) = &self.update
+            && let Err(e) = updates::open_release(status)
+        {
+            self.status = Status::Failed(format!("{e:#}").into());
+            cx.notify();
+        }
     }
 
     pub(super) fn set_zoom(&mut self, zoom: u32, cx: &mut Context<Self>) {

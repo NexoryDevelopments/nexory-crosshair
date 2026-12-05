@@ -5,10 +5,10 @@
 ;   iscc installer\nexory-crosshair.iss
 ;
 ; CI build:
-;   iscc /DAppVersion=0.1.0 "/DBinaryPath=dist\Nexory Crosshair.exe" /DOutputDir=dist installer\nexory-crosshair.iss
+;   iscc /DAppVersion=0.2.0 "/DBinaryPath=dist\Nexory Crosshair.exe" /DOutputDir=dist installer\nexory-crosshair.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 
 #ifndef BinaryPath

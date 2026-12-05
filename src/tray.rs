@@ -16,6 +16,7 @@ pub enum TrayCommand {
     OpenSettings,
     OpenConfigFile,
     Reload,
+    OpenUpdate,
     Quit,
 }
 
@@ -23,6 +24,7 @@ const ID_TOGGLE: &str = "toggle";
 const ID_SETTINGS: &str = "settings";
 const ID_CONFIG: &str = "config";
 const ID_RELOAD: &str = "reload";
+const ID_UPDATE: &str = "update";
 const ID_QUIT: &str = "quit";
 const ID_PRESET_PREFIX: &str = "preset:";
 const ID_CUSTOM_PREFIX: &str = "custom:";
@@ -32,6 +34,7 @@ pub struct Status<'a> {
     pub problem: Option<&'a str>,
     pub activity: Option<&'a str>,
     pub config_invalid: bool,
+    pub update_available: Option<&'a str>,
 }
 
 pub struct Tray {
@@ -70,6 +73,7 @@ impl Tray {
                 ID_SETTINGS => TrayCommand::OpenSettings,
                 ID_CONFIG => TrayCommand::OpenConfigFile,
                 ID_RELOAD => TrayCommand::Reload,
+                ID_UPDATE => TrayCommand::OpenUpdate,
                 ID_QUIT => TrayCommand::Quit,
                 _ => match parse_selection(id) {
                     Some(selected) => TrayCommand::Select(selected),
@@ -205,6 +209,14 @@ fn build_menu(cfg: &Config, status: Status<'_>) -> Result<Menu> {
         }
         menu.append(&MenuItem::with_id(ID_RELOAD, "Reload config", true, None))?;
     }
+    if let Some(version) = status.update_available {
+        menu.append(&MenuItem::with_id(
+            ID_UPDATE,
+            format!("New version available (v{})…", escape_mnemonic(version)),
+            true,
+            None,
+        ))?;
+    }
     menu.append(&MenuItem::with_id(ID_QUIT, "Quit", true, None))?;
     Ok(menu)
 }
@@ -286,6 +298,7 @@ mod tests {
             problem: None,
             activity: Some(&wide),
             config_invalid: false,
+            update_available: None,
         });
         assert!(tip.encode_utf16().count() <= 120);
         assert!(tip.ends_with('…'));

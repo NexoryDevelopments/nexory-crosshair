@@ -35,6 +35,7 @@ pub const WM_APP_OPEN_SETTINGS: u32 = WM_APP + 2;
 pub const WM_APP_FOREGROUND: u32 = WM_APP + 3;
 pub const WM_APP_DISPLAY: u32 = WM_APP + 4;
 pub const WM_APP_CATALOG: u32 = WM_APP + 5;
+pub const WM_APP_UPDATE: u32 = WM_APP + 6;
 
 pub const TIMER_GIF: usize = 1;
 pub const TIMER_SAVE: usize = 2;
