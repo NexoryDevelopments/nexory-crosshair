@@ -352,6 +352,32 @@ impl Detector {
         self.classify(hwnd, rules)
     }
 
+    pub fn is_foreground_editor(&self) -> bool {
+        // SAFETY: Stateless query; null is handled below.
+        let hwnd = unsafe { GetForegroundWindow() };
+        let mut pid = 0;
+        // SAFETY: `pid` is a valid out-parameter.
+        unsafe { GetWindowThreadProcessId(hwnd, &raw mut pid) };
+        if hwnd.is_null() || pid == 0 {
+            return false;
+        }
+        if pid == std::process::id() {
+            return true;
+        }
+        let Some(process) = ProcessHandle::open(pid) else {
+            return false;
+        };
+        if let Some(created) = process.creation_time()
+            && let Some(identity) = self.remembered.get(&(pid, created))
+        {
+            return identity.is_self;
+        }
+        let Some(path) = process.image_path() else {
+            return false;
+        };
+        self.own_image.as_deref() == Some(normalize(&path).as_str())
+    }
+
     fn classify(&mut self, hwnd: HWND, rules: &AutoShow) -> Focus {
         let mut pid = 0;
         // SAFETY: `pid` is a valid out-parameter.

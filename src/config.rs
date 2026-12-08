@@ -17,12 +17,14 @@ pub const MAX_OFFSET: i32 = 4000;
 #[serde(default)]
 pub struct Config {
     pub visible: bool,
+    pub hide_in_settings: bool,
     pub follow_active_monitor: bool,
     pub start_minimized: bool,
     pub check_for_updates: bool,
     pub active: Selected,
     pub hotkeys: Hotkeys,
     pub auto_show: AutoShow,
+    pub ui: UiState,
     pub preset_placements: BTreeMap<String, Placement>,
     #[serde(alias = "presets")]
     pub crosshairs: Vec<Crosshair>,
@@ -47,7 +49,25 @@ pub struct AutoShow {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct UiState {
+    pub sidebar_my_crosshairs_open: bool,
+    pub sidebar_presets_open: bool,
+    pub section_geometry_open: bool,
+    pub section_options_open: bool,
+    pub section_transform_open: bool,
+    pub section_fill_open: bool,
+    pub section_outline_open: bool,
+    pub section_placement_open: bool,
+    pub section_shadow_open: bool,
+    pub preview_zoom: u32,
+    pub preview_backdrop: String,
+    pub link_line_lengths: bool,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Hotkeys {
+    pub enabled: bool,
     pub toggle: String,
     pub next_preset: String,
     pub prev_preset: String,
@@ -109,6 +129,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             visible: true,
+            hide_in_settings: true,
             follow_active_monitor: true,
             start_minimized: true,
             check_for_updates: false,
@@ -117,25 +138,10 @@ impl Default for Config {
             },
             hotkeys: Hotkeys::default(),
             auto_show: AutoShow::default(),
+            ui: UiState::default(),
             preset_placements: BTreeMap::new(),
             crosshairs: Vec::new(),
             active_preset: None,
-        }
-    }
-}
-
-impl Default for Hotkeys {
-    fn default() -> Self {
-        Self {
-            toggle: "Alt+Shift+X".into(),
-            next_preset: "Alt+Shift+N".into(),
-            prev_preset: "Alt+Shift+B".into(),
-            nudge_up: "Alt+Shift+Up".into(),
-            nudge_down: "Alt+Shift+Down".into(),
-            nudge_left: "Alt+Shift+Left".into(),
-            nudge_right: "Alt+Shift+Right".into(),
-            reset_offset: "Alt+Shift+R".into(),
-            open_settings: "Alt+Shift+S".into(),
         }
     }
 }
@@ -146,6 +152,39 @@ impl Default for AutoShow {
             enabled: false,
             discord_catalog: true,
             rules: BTreeMap::new(),
+        }
+    }
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            sidebar_my_crosshairs_open: true,
+            sidebar_presets_open: true,
+            section_geometry_open: true,
+            section_options_open: true,
+            section_transform_open: true,
+            section_fill_open: true,
+            section_outline_open: true,
+            section_placement_open: true,
+            section_shadow_open: true,
+            preview_zoom: 2,
+            preview_backdrop: "dark".into(),
+            link_line_lengths: true,
+        }
+    }
+}
+
+impl UiState {
+    fn sanitize(&mut self) {
+        if !matches!(self.preview_zoom, 1 | 2 | 4 | 8) {
+            self.preview_zoom = 2;
+        }
+        if !matches!(
+            self.preview_backdrop.as_str(),
+            "dark" | "mid" | "light" | "grid"
+        ) {
+            self.preview_backdrop = "dark".into();
         }
     }
 }
@@ -202,6 +241,33 @@ impl Default for Shadow {
 }
 
 impl Config {
+    pub fn same_settings(&self, other: &Self) -> bool {
+        let Self {
+            visible,
+            hide_in_settings,
+            follow_active_monitor,
+            start_minimized,
+            check_for_updates,
+            active,
+            hotkeys,
+            auto_show,
+            ui: _,
+            preset_placements,
+            crosshairs,
+            active_preset: _,
+        } = self;
+        *visible == other.visible
+            && *hide_in_settings == other.hide_in_settings
+            && *follow_active_monitor == other.follow_active_monitor
+            && *start_minimized == other.start_minimized
+            && *check_for_updates == other.check_for_updates
+            && *active == other.active
+            && *hotkeys == other.hotkeys
+            && *auto_show == other.auto_show
+            && *preset_placements == other.preset_placements
+            && *crosshairs == other.crosshairs
+    }
+
     pub fn active(&self) -> Option<Crosshair> {
         self.resolve(&self.active)
     }
@@ -308,6 +374,7 @@ impl Config {
             .map(|(exe, game)| (exe.trim().to_lowercase(), game))
             .filter(|(exe, _)| !exe.is_empty())
             .collect();
+        self.ui.sanitize();
     }
 
     fn migrate_from_preset_list(&mut self) {
@@ -529,5 +596,38 @@ mod tests {
         assert_eq!(cfg.cycle(1), Some(b.clone()));
         assert_eq!(cfg.cycle(2), Some(a));
         assert_eq!(cfg.cycle(-1), Some(b));
+    }
+
+    #[test]
+    fn ui_state_persists_and_sanitizes_invalid_values() {
+        let mut cfg = Config::default();
+        cfg.ui.sidebar_presets_open = false;
+        cfg.ui.section_shadow_open = false;
+        cfg.ui.preview_zoom = 8;
+        cfg.ui.preview_backdrop = "grid".into();
+        cfg.ui.link_line_lengths = false;
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        let parsed: Config = toml::from_str(&text).unwrap();
+        assert_eq!(parsed.ui, cfg.ui);
+
+        let mut bad = cfg;
+        bad.ui.preview_zoom = 99;
+        bad.ui.preview_backdrop = "neon".into();
+        bad.sanitize();
+        assert_eq!(bad.ui.preview_zoom, 2);
+        assert_eq!(bad.ui.preview_backdrop, "dark");
+    }
+
+    #[test]
+    fn same_settings_ignores_ui_state() {
+        let base = Config::default();
+        let mut ui_only = base.clone();
+        ui_only.ui.sidebar_presets_open = !ui_only.ui.sidebar_presets_open;
+        ui_only.ui.preview_zoom = 4;
+        assert!(base.same_settings(&ui_only));
+
+        let mut real_change = base.clone();
+        real_change.visible = !real_change.visible;
+        assert!(!base.same_settings(&real_change));
     }
 }

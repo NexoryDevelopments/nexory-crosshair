@@ -3,10 +3,14 @@
 use std::fmt;
 
 use crate::base57;
-use crate::design::{Arms, Design, Layer, MAX_LAYERS, MAX_OUTLINE, MAX_SIZE, Outline, Rgb, Shape};
+use crate::design::{
+    Arms, Design, Layer, MAX_CHEVRON_ANGLE, MAX_LAYER_OFFSET, MAX_LAYERS, MAX_OUTLINE, MAX_SIZE,
+    MIN_CHEVRON_ANGLE, Outline, Rgb, Shape,
+};
 
 pub const PREFIX: &str = "NEXORY-";
-const VERSION: u8 = 1;
+const VERSION_1: u8 = 1;
+const VERSION_2: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShareCodeError {
@@ -44,9 +48,14 @@ pub fn encode(design: &Design) -> Result<String, ShareCodeError> {
     if layers.is_empty() {
         return Err(ShareCodeError::Empty);
     }
-    let mut bytes = vec![VERSION, layers.len() as u8];
+    let version = if layers.iter().any(needs_v2) {
+        VERSION_2
+    } else {
+        VERSION_1
+    };
+    let mut bytes = vec![version, layers.len() as u8];
     for layer in &layers {
-        encode_layer(layer, &mut bytes);
+        encode_layer(layer, version, &mut bytes);
     }
     bytes.extend_from_slice(&crc16(&bytes).to_be_bytes());
     Ok(format!("{PREFIX}{}", base57::encode(&bytes)))
@@ -67,7 +76,7 @@ pub fn decode(text: &str) -> Result<Design, ShareCodeError> {
     }
     let mut reader = Reader(payload);
     let version = reader.u8()?;
-    if version != VERSION {
+    if version != VERSION_1 && version != VERSION_2 {
         return Err(ShareCodeError::UnsupportedVersion(version));
     }
     let count = usize::from(reader.u8()?);
@@ -75,7 +84,7 @@ pub fn decode(text: &str) -> Result<Design, ShareCodeError> {
         return Err(ShareCodeError::Invalid);
     }
     let layers = (0..count)
-        .map(|_| decode_layer(&mut reader))
+        .map(|_| decode_layer(&mut reader, version))
         .collect::<Result<Vec<_>, _>>()?;
     if !reader.0.is_empty() {
         return Err(ShareCodeError::Invalid);
@@ -87,6 +96,14 @@ pub fn decode(text: &str) -> Result<Design, ShareCodeError> {
     Ok(design)
 }
 
+fn needs_v2(layer: &Layer) -> bool {
+    layer.offset_x != 0
+        || layer.offset_y != 0
+        || layer.rotation != 0
+        || layer.crisp
+        || matches!(layer.shape, Shape::Chevron { .. } | Shape::Diamond { .. })
+}
+
 fn canonical_layers(design: &Design) -> Vec<Layer> {
     design
         .layers
@@ -94,6 +111,16 @@ fn canonical_layers(design: &Design) -> Vec<Layer> {
         .filter(|l| l.visible)
         .map(|layer| {
             let mut layer = layer.clone();
+            layer.rotation %= 360;
+            layer.offset_x = layer.offset_x.clamp(-MAX_LAYER_OFFSET, MAX_LAYER_OFFSET);
+            layer.offset_y = layer.offset_y.clamp(-MAX_LAYER_OFFSET, MAX_LAYER_OFFSET);
+            if layer.rotation != 0
+                && let Shape::Lines { diagonal, .. } = &mut layer.shape
+                && *diagonal
+            {
+                layer.rotation = (layer.rotation + 45) % 360;
+                *diagonal = false;
+            }
             if layer.outline.width == 0 || layer.outline.alpha == 0 {
                 layer.outline = Outline {
                     width: 0,
@@ -117,6 +144,8 @@ const LINES: u8 = 0;
 const DOT: u8 = 1;
 const RING: u8 = 2;
 const BRACKETS: u8 = 3;
+const CHEVRON: u8 = 4;
+const DIAMOND: u8 = 5;
 
 const OUTLINE_HALF: u8 = 1 << 0;
 const ARM_TOP: u8 = 1 << 1;
@@ -127,9 +156,12 @@ const POINTED: u8 = 1 << 5;
 const DIAGONAL: u8 = 1 << 6;
 const ROUND: u8 = 1 << 1;
 const CLOSED: u8 = 1 << 1;
+const FILLED: u8 = 1 << 1;
+const CRISP: u8 = 1 << 7;
 
-fn encode_layer(layer: &Layer, out: &mut Vec<u8>) {
+fn encode_layer(layer: &Layer, version: u8, out: &mut Vec<u8>) {
     let half = if layer.outline.half { OUTLINE_HALF } else { 0 };
+    let crisp = if layer.crisp { CRISP } else { 0 };
     let (kind, flags, sizes): (u8, u8, Vec<u8>) = match layer.shape {
         Shape::Lines {
             length,
@@ -169,17 +201,37 @@ fn encode_layer(layer: &Layer, out: &mut Vec<u8>) {
             if closed { CLOSED } else { 0 },
             vec![gap, length, thickness],
         ),
+        Shape::Chevron {
+            length,
+            thickness,
+            angle,
+            gap,
+        } => (CHEVRON, 0, vec![length, thickness, angle, gap as u8]),
+        Shape::Diamond {
+            gap,
+            thickness,
+            filled,
+        } => (
+            DIAMOND,
+            if filled { FILLED } else { 0 },
+            vec![gap, thickness],
+        ),
     };
-    out.extend_from_slice(&[kind, flags | half]);
+    out.extend_from_slice(&[kind, flags | half | crisp]);
     out.extend_from_slice(&layer.color.0);
     out.push(layer.alpha);
     out.push(layer.outline.width);
     out.extend_from_slice(&layer.outline.color.0);
     out.push(layer.outline.alpha);
+    if version >= VERSION_2 {
+        out.push(layer.offset_x as u8);
+        out.push(layer.offset_y as u8);
+        out.extend_from_slice(&(layer.rotation % 360).to_be_bytes());
+    }
     out.extend_from_slice(&sizes);
 }
 
-fn decode_layer(r: &mut Reader<'_>) -> Result<Layer, ShareCodeError> {
+fn decode_layer(r: &mut Reader<'_>, version: u8) -> Result<Layer, ShareCodeError> {
     let kind = r.u8()?;
     let flags = r.u8()?;
     let color = Rgb(r.rgb()?);
@@ -189,6 +241,20 @@ fn decode_layer(r: &mut Reader<'_>) -> Result<Layer, ShareCodeError> {
         color: Rgb(r.rgb()?),
         alpha: r.u8()?,
         half: flags & OUTLINE_HALF != 0,
+    };
+    let (offset_x, offset_y, rotation) = if version >= VERSION_2 {
+        let ox = r.u8()? as i8;
+        let oy = r.u8()? as i8;
+        let rot = u16::from_be_bytes([r.u8()?, r.u8()?]);
+        if ox.unsigned_abs() > MAX_LAYER_OFFSET as u8
+            || oy.unsigned_abs() > MAX_LAYER_OFFSET as u8
+            || rot >= 360
+        {
+            return Err(ShareCodeError::Invalid);
+        }
+        (ox, oy, rot)
+    } else {
+        (0, 0, 0)
     };
     let size = |v: u8| {
         if v <= MAX_SIZE {
@@ -242,9 +308,40 @@ fn decode_layer(r: &mut Reader<'_>) -> Result<Layer, ShareCodeError> {
             },
             CLOSED,
         ),
+        CHEVRON if version >= VERSION_2 => {
+            let length = size(r.u8()?)?;
+            let thickness = size(r.u8()?)?;
+            let angle = r.u8()?;
+            let gap = r.u8()? as i8;
+            if !(MIN_CHEVRON_ANGLE..=MAX_CHEVRON_ANGLE).contains(&angle) || gap < -64 {
+                return Err(ShareCodeError::Invalid);
+            }
+            (
+                Shape::Chevron {
+                    length,
+                    thickness,
+                    angle,
+                    gap,
+                },
+                0,
+            )
+        }
+        DIAMOND if version >= VERSION_2 => (
+            Shape::Diamond {
+                gap: size(r.u8()?)?,
+                thickness: size(r.u8()?)?,
+                filled: flags & FILLED != 0,
+            },
+            FILLED,
+        ),
         _ => return Err(ShareCodeError::Invalid),
     };
-    if flags & !(allowed | OUTLINE_HALF) != 0 || outline.width > MAX_OUTLINE {
+    let extra = if version >= VERSION_2 {
+        OUTLINE_HALF | CRISP
+    } else {
+        OUTLINE_HALF
+    };
+    if flags & !(allowed | extra) != 0 || outline.width > MAX_OUTLINE {
         return Err(ShareCodeError::Invalid);
     }
     if let Shape::Lines { gap, .. } = shape
@@ -258,6 +355,10 @@ fn decode_layer(r: &mut Reader<'_>) -> Result<Layer, ShareCodeError> {
         alpha,
         outline,
         visible: true,
+        offset_x,
+        offset_y,
+        rotation,
+        crisp: version >= VERSION_2 && flags & CRISP != 0,
     })
 }
 
@@ -432,7 +533,7 @@ mod tests {
             let count = 1 + next(MAX_LAYERS as u32) as usize;
             let layers = (0..count)
                 .map(|_| {
-                    let mut layer = Layer::new(ShapeKind::ALL[usize::from(next(4))]);
+                    let mut layer = Layer::new(ShapeKind::ALL[usize::from(next(6))]);
                     layer.shape = match layer.shape {
                         Shape::Lines { .. } => Shape::Lines {
                             length: next(201),
@@ -463,6 +564,18 @@ mod tests {
                             thickness: next(201),
                             closed: next(2) == 1,
                         },
+                        Shape::Chevron { .. } => Shape::Chevron {
+                            length: next(201),
+                            thickness: next(201),
+                            angle: MIN_CHEVRON_ANGLE
+                                + next(u32::from(MAX_CHEVRON_ANGLE - MIN_CHEVRON_ANGLE + 1)),
+                            gap: (i16::from(next(192)) - 64) as i8,
+                        },
+                        Shape::Diamond { .. } => Shape::Diamond {
+                            gap: next(201),
+                            thickness: next(201),
+                            filled: next(2) == 1,
+                        },
                     };
                     layer.color = Rgb([next(255), next(255), next(255)]);
                     layer.alpha = 1 + next(255);
@@ -472,6 +585,17 @@ mod tests {
                         alpha: 1 + next(255),
                         half: next(2) == 1,
                     };
+                    if next(3) == 0 {
+                        layer.offset_x = (i16::from(next(129)) - 64) as i8;
+                        layer.offset_y = (i16::from(next(129)) - 64) as i8;
+                        layer.rotation = (u16::from(next(72)) * 5) % 360;
+                        layer.crisp = next(2) == 1;
+                        if layer.rotation != 0
+                            && let Shape::Lines { diagonal, .. } = &mut layer.shape
+                        {
+                            *diagonal = false;
+                        }
+                    }
                     layer
                 })
                 .collect();
@@ -479,5 +603,31 @@ mod tests {
             let code = encode(&design).unwrap();
             assert_eq!(decode(&code).unwrap(), design, "{code}");
         }
+    }
+
+    #[test]
+    fn v1_compatible_designs_stay_v1_and_v2_round_trips() {
+        let v1_design = sample();
+        let v1_code = encode(&v1_design).unwrap();
+        let v1_bytes = base57::decode(&v1_code.as_bytes()[PREFIX.len()..]).unwrap();
+        assert_eq!(v1_bytes[0], VERSION_1);
+
+        let mut v2_design = sample();
+        let mut chev = Layer::new(ShapeKind::Chevron);
+        chev.offset_y = 4;
+        chev.rotation = 15;
+        chev.crisp = true;
+        let mut dia = Layer::new(ShapeKind::Diamond);
+        dia.shape = Shape::Diamond {
+            gap: 9,
+            thickness: 2,
+            filled: true,
+        };
+        v2_design.layers.push(chev);
+        v2_design.layers.push(dia);
+        let v2_code = encode(&v2_design).unwrap();
+        let v2_bytes = base57::decode(&v2_code.as_bytes()[PREFIX.len()..]).unwrap();
+        assert_eq!(v2_bytes[0], VERSION_2);
+        assert_eq!(decode(&v2_code).unwrap(), v2_design);
     }
 }

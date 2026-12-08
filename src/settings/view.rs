@@ -13,7 +13,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
 };
 
-use crate::config::{self, Config, Crosshair, MAX_OFFSET, Placement, Selected, Source};
+use crate::config::{self, Config, Crosshair, MAX_OFFSET, Placement, Selected, Source, UiState};
 use crate::design::{Design, Rgb};
 use crate::hotkeys;
 use crate::overlay::{WM_APP_RELOAD, WM_APP_UPDATE};
@@ -128,12 +128,11 @@ pub struct SettingsView {
     pub(super) preview: Result<PreviewImage, SharedString>,
     preview_key: String,
     pub(super) preview_height: u32,
-    pub(super) zoom: u32,
-    pub(super) backdrop: Backdrop,
     pub(super) show_convars: bool,
     pub(super) status: Status,
     pub(super) syncing: bool,
     pub(super) apply_task: Option<Task<()>>,
+    ui_save_task: Option<Task<()>>,
     pub(super) scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -199,6 +198,9 @@ impl SettingsView {
                 if this.apply_task.is_some() {
                     this.apply(cx);
                 }
+                if this.ui_save_task.is_some() {
+                    this.save_ui();
+                }
             });
             true
         });
@@ -223,12 +225,11 @@ impl SettingsView {
             preview: Err(SharedString::default()),
             preview_key: String::new(),
             preview_height: active_monitor_height(),
-            zoom: 2,
-            backdrop: Backdrop::Dark,
             show_convars: false,
             status: Status::Idle,
             syncing: false,
             apply_task: None,
+            ui_save_task: None,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
@@ -260,6 +261,12 @@ impl SettingsView {
         change(&mut self.draft);
         self.refresh_preview();
         self.schedule_apply(cx);
+        cx.notify();
+    }
+
+    pub(super) fn edit_ui(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut UiState)) {
+        change(&mut self.draft.ui);
+        self.schedule_ui_save(cx);
         cx.notify();
     }
 
@@ -371,13 +378,14 @@ impl SettingsView {
             self.preview = Err("No crosshair selected".into());
             return;
         };
+        let zoom = self.draft.ui.preview_zoom;
         let key = format!(
             "{}|{}",
             crate::render::content_key(&crosshair, self.preview_height),
-            self.zoom
+            zoom
         );
         if key != self.preview_key {
-            self.preview = PreviewImage::render(&crosshair, self.preview_height, self.zoom)
+            self.preview = PreviewImage::render(&crosshair, self.preview_height, zoom)
                 .map_err(SharedString::from);
             self.preview_key = key;
         }
@@ -403,7 +411,7 @@ impl SettingsView {
     }
 
     pub(super) fn schedule_apply(&mut self, cx: &mut Context<Self>) {
-        if self.draft == self.saved {
+        if self.draft.same_settings(&self.saved) {
             self.apply_task = None;
             if matches!(self.status, Status::Held(_)) {
                 self.status = Status::Idle;
@@ -416,9 +424,39 @@ impl SettingsView {
         }));
     }
 
+    fn schedule_ui_save(&mut self, cx: &mut Context<Self>) {
+        if self.draft.ui == self.saved.ui {
+            self.ui_save_task = None;
+            return;
+        }
+        self.ui_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(APPLY_DELAY).await;
+            let _ = this.update(cx, |this, _| this.save_ui());
+        }));
+    }
+
+    fn save_ui(&mut self) {
+        self.ui_save_task = None;
+        if self.load_error.is_some() || self.draft.ui == self.saved.ui {
+            return;
+        }
+        if self.apply_task.is_some() {
+            return;
+        }
+        let mut on_disk = self.saved.clone();
+        on_disk.ui = self.draft.ui.clone();
+        on_disk.sanitize();
+        if on_disk.save(&self.path).is_ok() {
+            self.saved.ui = self.draft.ui.clone();
+            self.disk_mtime = mtime(&self.path);
+            win::post_to_overlay(WM_APP_RELOAD);
+        }
+    }
+
     fn apply(&mut self, cx: &mut Context<Self>) {
         self.apply_task = None;
         if let Some(reason) = self.held_reason() {
+            self.save_ui();
             self.status = Status::Held(reason);
             cx.notify();
             return;
@@ -427,6 +465,7 @@ impl SettingsView {
     }
 
     fn write(&mut self, cx: &mut Context<Self>) {
+        self.ui_save_task = None;
         let mut on_disk = self.draft.clone();
         on_disk.sanitize();
         match on_disk.save(&self.path) {
@@ -451,7 +490,11 @@ impl SettingsView {
     }
 
     fn reload_if_changed_on_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.draft != self.saved || self.apply_task.is_some() || self.load_error.is_some() {
+        if !self.draft.same_settings(&self.saved)
+            || self.apply_task.is_some()
+            || self.ui_save_task.is_some()
+            || self.load_error.is_some()
+        {
             return;
         }
         let now = mtime(&self.path);
@@ -471,7 +514,9 @@ impl SettingsView {
     }
 
     pub(super) fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ui = self.draft.ui.clone();
         self.draft = self.original.clone();
+        self.draft.ui = ui;
         self.design.reset();
         self.sync_fields(window, cx);
         self.refresh_preview();
@@ -671,21 +716,45 @@ impl SettingsView {
     }
 
     pub(super) fn set_zoom(&mut self, zoom: u32, cx: &mut Context<Self>) {
-        self.zoom = zoom;
+        self.draft.ui.preview_zoom = zoom;
         self.refresh_preview();
+        self.schedule_ui_save(cx);
         cx.notify();
+    }
+
+    pub(super) fn set_backdrop(&mut self, backdrop: Backdrop, cx: &mut Context<Self>) {
+        self.edit_ui(cx, |ui| ui.preview_backdrop = backdrop.as_config().into());
     }
 }
 
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = match self.page {
-            Page::Crosshair => self.render_crosshair_page(cx),
-            Page::General => self.render_general_page(cx),
-            Page::Shortcuts => self.render_shortcuts_page(cx),
+        let content: gpui_kit::AnyElement = match self.page {
+            Page::Crosshair => div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(self.render_crosshair_page(cx))
+                .into_any_element(),
+            Page::General | Page::Shortcuts => {
+                let page = match self.page {
+                    Page::General => self.render_general_page(cx),
+                    Page::Shortcuts => self.render_shortcuts_page(cx),
+                    Page::Crosshair => unreachable!(),
+                };
+                div()
+                    .id("page-scroll")
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .py_5()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .child(page)
+                    .into_any_element()
+            }
         };
         let sidebar = self.render_sidebar(cx);
-        let preview_pane = (self.page == Page::Crosshair).then(|| self.render_preview_pane(cx));
         let status_bar = self.render_status_bar(cx);
         let theme = cx.theme();
         v_flex()
@@ -718,24 +787,7 @@ impl Render for SettingsView {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .child(
-                                h_flex()
-                                    .items_stretch()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .child(
-                                        div()
-                                            .id("page-scroll")
-                                            .flex_1()
-                                            .min_w_0()
-                                            .min_h_0()
-                                            .py_5()
-                                            .overflow_y_scroll()
-                                            .track_scroll(&self.scroll)
-                                            .child(page),
-                                    )
-                                    .children(preview_pane),
-                            )
+                            .child(content)
                             .child(status_bar),
                     ),
             )

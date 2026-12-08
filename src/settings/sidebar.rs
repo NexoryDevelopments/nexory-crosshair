@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use gpui_kit::component::button::{Button, ButtonVariant};
+use std::rc::Rc;
+
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMenuItem};
-use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt as _};
+use gpui_kit::component::sidebar::{Sidebar, SidebarItem, SidebarMenu, SidebarMenuItem};
+use gpui_kit::component::{
+    ActiveTheme as _, Collapsible as CollapsibleTrait, Icon, IconName, Sizable as _,
+    WindowExt as _, h_flex, v_flex,
+};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, IntoElement, Point, Styled as _, WeakEntity, Window, rems,
+    AnyElement, App, ClickEvent, Context, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Point, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    WeakEntity, Window, div, rems,
 };
 
 use crate::config::{Selected, Source};
@@ -18,6 +26,148 @@ pub(super) fn source_icon(source: &Source) -> Icon {
         Source::Design(_) => Icon::new(IconName::Palette),
         Source::CsCode { .. } => Icon::new(gpui_kit::assets::IconName::Crosshair),
         Source::Image { .. } => Icon::new(gpui_kit::assets::IconName::Image),
+    }
+}
+
+type ToggleHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+struct CollapsibleGroup {
+    id: SharedString,
+    label: SharedString,
+    count: Option<usize>,
+    open: bool,
+    collapsed: bool,
+    on_toggle: Option<ToggleHandler>,
+    menu: SidebarMenu,
+}
+
+impl CollapsibleGroup {
+    fn static_group(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        menu: SidebarMenu,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            count: None,
+            open: true,
+            collapsed: false,
+            on_toggle: None,
+            menu,
+        }
+    }
+
+    fn collapsible(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        count: usize,
+        open: bool,
+        on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        menu: SidebarMenu,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            count: Some(count),
+            open,
+            collapsed: false,
+            on_toggle: Some(Rc::new(on_toggle)),
+            menu,
+        }
+    }
+}
+
+impl CollapsibleTrait for CollapsibleGroup {
+    fn is_collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    fn collapsed(mut self, collapsed: bool) -> Self {
+        self.collapsed = collapsed;
+        self
+    }
+}
+
+impl SidebarItem for CollapsibleGroup {
+    fn render(
+        self,
+        id: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
+        let id = id.into();
+        let theme = cx.theme();
+        let header: AnyElement = match self.on_toggle {
+            Some(on_toggle) => {
+                let chevron = if self.open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                };
+                Button::new(SharedString::from(format!("sidebar-toggle-{}", self.id)))
+                    .ghost()
+                    .xsmall()
+                    .w_full()
+                    .h_7()
+                    .px_2()
+                    .aria_expanded(self.open)
+                    .on_click(move |event, window, cx| on_toggle(event, window, cx))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .text_xs()
+                            .text_color(theme.sidebar_foreground.opacity(0.75))
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .child(Icon::new(chevron).size_3p5())
+                                    .child(self.label.clone()),
+                            )
+                            .when_some(self.count, |row, count| {
+                                row.child(
+                                    div()
+                                        .px_1p5()
+                                        .rounded_full()
+                                        .bg(theme.muted)
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(count.to_string()),
+                                )
+                            }),
+                    )
+                    .into_any_element()
+            }
+            None => h_flex()
+                .flex_shrink_0()
+                .px_2()
+                .h_7()
+                .items_center()
+                .text_xs()
+                .text_color(theme.sidebar_foreground.opacity(0.7))
+                .child(self.label.clone())
+                .into_any_element(),
+        };
+
+        v_flex()
+            .id(id.clone())
+            .role(Role::Group)
+            .aria_label(self.label)
+            .gap_1()
+            .when(!self.collapsed, |group| group.child(header))
+            .when(self.open, |group| {
+                group.child(self.menu.collapsed(self.collapsed).render(
+                    format!("{id}-menu"),
+                    window,
+                    cx,
+                ))
+            })
     }
 }
 
@@ -50,7 +200,8 @@ impl SettingsView {
                 .collect()
         };
 
-        let presets: Vec<SidebarMenuItem> = presets::all()
+        let all_presets = presets::all();
+        let presets_items: Vec<SidebarMenuItem> = all_presets
             .iter()
             .map(|preset| {
                 let selected = Selected::Preset {
@@ -111,13 +262,45 @@ impl SettingsView {
                 )
             });
 
+        let mine_group = CollapsibleGroup::collapsible(
+            "my-crosshairs",
+            "My crosshairs",
+            count,
+            self.draft.ui.sidebar_my_crosshairs_open,
+            cx.listener(|this, _, _, cx| {
+                this.edit_ui(cx, |ui| {
+                    ui.sidebar_my_crosshairs_open = !ui.sidebar_my_crosshairs_open;
+                });
+            }),
+            SidebarMenu::new().children(mine),
+        );
+
+        let presets_group = CollapsibleGroup::collapsible(
+            "presets",
+            "Presets",
+            all_presets.len(),
+            self.draft.ui.sidebar_presets_open,
+            cx.listener(|this, _, _, cx| {
+                this.edit_ui(cx, |ui| {
+                    ui.sidebar_presets_open = !ui.sidebar_presets_open;
+                });
+            }),
+            SidebarMenu::new().children(presets_items),
+        );
+
+        let settings_group = CollapsibleGroup::static_group(
+            "settings",
+            "Settings",
+            SidebarMenu::new().children(pages),
+        );
+
         Sidebar::new("sidebar")
             .w(rems(13.5))
             .collapsible(false)
             .header(new)
-            .child(SidebarGroup::new("My crosshairs").child(SidebarMenu::new().children(mine)))
-            .child(SidebarGroup::new("Presets").child(SidebarMenu::new().children(presets)))
-            .child(SidebarGroup::new("Settings").child(SidebarMenu::new().children(pages)))
+            .child(mine_group)
+            .child(presets_group)
+            .child(settings_group)
             .into_any_element()
     }
 

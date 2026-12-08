@@ -43,6 +43,23 @@ impl SettingsView {
                     ))
                     .child(row(
                         label(
+                            "Hide while in Settings",
+                            Note::Hint(
+                                "Hides the screen overlay while this window is focused".into(),
+                            ),
+                            cx,
+                        ),
+                        Switch::new("hide-in-settings")
+                            .checked(self.draft.hide_in_settings)
+                            .accessibility_label("Hide while in Settings")
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                let on = *on;
+                                this.edit(cx, |cfg| cfg.hide_in_settings = on);
+                            })),
+                        cx,
+                    ))
+                    .child(row(
+                        label(
                             "Follow the game's monitor",
                             Note::Hint(
                                 "Center on the monitor of the focused window instead of the primary one"
@@ -252,6 +269,7 @@ impl SettingsView {
     }
 
     pub(super) fn render_shortcuts_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.draft.hotkeys.enabled;
         let labels = [
             "Show or hide crosshair",
             "Next preset",
@@ -284,12 +302,33 @@ impl SettingsView {
                     .gap_0p5()
                     .child(div().text_xl().font_semibold().child("Shortcuts"))
                     .child(muted(
-                        "Global shortcuts work while a game is focused. Examples: Alt+Shift+X, \
-                         Ctrl+Alt+F9, Alt+Shift+Up. Leave a field empty to turn that shortcut off.",
+                        "Global shortcuts work while a game is focused. Turn them on and enter a \
+                         key combo for any action you want — examples: Alt+Shift+X, Ctrl+Alt+F9, \
+                         Alt+Shift+Up.",
                         cx,
                     )),
             )
-            .child(card("Shortcuts", cx).children(rows))
+            .child(
+                card("Shortcuts", cx)
+                    .child(row(
+                        label(
+                            "Enable global shortcuts",
+                            Note::Hint(
+                                "Off by default so no keys are grabbed until you need them".into(),
+                            ),
+                            cx,
+                        ),
+                        Switch::new("hotkeys-enabled")
+                            .checked(enabled)
+                            .accessibility_label("Enable global shortcuts")
+                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                let on = *on;
+                                this.edit(cx, |cfg| cfg.hotkeys.enabled = on);
+                            })),
+                        cx,
+                    ))
+                    .when(enabled, |card| card.children(rows)),
+            )
             .into_any_element()
     }
 
@@ -389,7 +428,7 @@ impl SettingsView {
                     .small()
                     .outline()
                     .label("Revert changes")
-                    .disabled(self.draft == self.original)
+                    .disabled(self.draft.same_settings(&self.original))
                     .tooltip("Restore the settings from when this window opened")
                     .on_click(cx.listener(|this, _, window, cx| this.revert(window, cx))),
             )

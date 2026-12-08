@@ -35,6 +35,9 @@ impl Hotkeys {
         for (hotkey, _) in self.bound.drain(..) {
             let _ = self.manager.unregister(hotkey);
         }
+        if !cfg.enabled {
+            return Vec::new();
+        }
         let mut problems = Vec::new();
         for (name, text, action) in bindings(cfg) {
             let text = text.trim();
@@ -111,9 +114,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_bindings_parse() {
-        for (name, text, _) in bindings(&config::Hotkeys::default()) {
-            assert!(parse(text).is_ok(), "{name}: {text}");
+    fn defaults_are_disabled_and_unbound() {
+        let defaults = config::Hotkeys::default();
+        assert!(!defaults.enabled);
+        for (name, text, _) in bindings(&defaults) {
+            assert!(text.is_empty(), "{name} should be unbound by default");
+        }
+        for sample in ["Alt+Shift+X", "Ctrl+Alt+F9", "Alt+Shift+Up"] {
+            assert!(parse(sample).is_ok(), "{sample}");
         }
     }
 

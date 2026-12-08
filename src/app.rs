@@ -189,12 +189,20 @@ impl App {
     }
 
     fn is_shown(&self) -> bool {
-        self.cfg.visible && (!self.cfg.auto_show.enabled || self.focus != Focus::Other)
+        if !self.cfg.visible {
+            return false;
+        }
+        if self.cfg.hide_in_settings && self.focus == Focus::Editor {
+            return false;
+        }
+        !self.cfg.auto_show.enabled || self.focus != Focus::Other
     }
 
     fn classify_focus(&mut self) -> Focus {
         if self.cfg.auto_show.enabled {
             self.detector.classify_foreground(&self.cfg.auto_show)
+        } else if self.cfg.hide_in_settings && self.detector.is_foreground_editor() {
+            Focus::Editor
         } else {
             Focus::Other
         }
@@ -212,6 +220,9 @@ impl App {
     fn activity(&self) -> Option<String> {
         if !self.cfg.visible {
             return Some("hidden".into());
+        }
+        if self.cfg.hide_in_settings && self.focus == Focus::Editor {
+            return Some("hidden in settings".into());
         }
         if !self.cfg.auto_show.enabled {
             return None;
@@ -366,6 +377,13 @@ impl App {
         self.errors.save = None;
         match Config::load(&self.path) {
             Ok(cfg) => {
+                if self.errors.config.is_none()
+                    && self.content_key.is_some()
+                    && cfg.same_settings(&self.cfg)
+                {
+                    self.cfg.ui = cfg.ui;
+                    return;
+                }
                 let monitor_mode_changed =
                     cfg.follow_active_monitor != self.cfg.follow_active_monitor;
                 self.cfg = cfg;

@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use gpui_kit::component::{ActiveTheme as _, h_flex};
 use gpui_kit::{
-    App, Hsla, IntoElement, ObjectFit, ParentElement as _, RenderImage, RenderOnce, SharedString,
-    Styled as _, StyledImage as _, Window, div, img, px, rems,
+    App, Bounds, Hsla, IntoElement, ObjectFit, ParentElement as _, RenderImage, RenderOnce,
+    SharedString, Styled as _, StyledImage as _, Window, canvas, div, fill, img, point, px, rems,
+    size,
 };
 use image::{Delay, RgbaImage};
 
@@ -14,12 +15,45 @@ use crate::render::{self, Frame};
 
 use super::theme::PreviewTokens;
 
-pub const ZOOMS: [u32; 3] = [1, 2, 4];
+pub const ZOOMS: [u32; 4] = [1, 2, 4, 8];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Backdrop {
     Dark,
+    Mid,
     Light,
+    Grid,
+}
+
+impl Backdrop {
+    pub const ALL: [Self; 4] = [Self::Dark, Self::Mid, Self::Light, Self::Grid];
+
+    pub fn from_config(name: &str) -> Self {
+        match name {
+            "mid" => Self::Mid,
+            "light" => Self::Light,
+            "grid" => Self::Grid,
+            _ => Self::Dark,
+        }
+    }
+
+    pub fn as_config(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Mid => "mid",
+            Self::Light => "light",
+            Self::Grid => "grid",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Mid => "Mid",
+            Self::Light => "Light",
+            Self::Grid => "Grid",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -27,6 +61,8 @@ pub struct PreviewImage {
     image: Arc<RenderImage>,
     width: u32,
     height: u32,
+    source_width: u32,
+    source_height: u32,
 }
 
 impl PreviewImage {
@@ -35,6 +71,7 @@ impl PreviewImage {
             render::load_content(crosshair, screen_height).map_err(|e| format!("{e:#}"))?;
         let frames = content.frames();
         let (first, _) = frames.first().ok_or("nothing to show")?;
+        let (source_width, source_height) = (first.width, first.height);
         let (width, height) = (first.width * zoom, first.height * zoom);
         let frames: Vec<image::Frame> = frames
             .iter()
@@ -52,7 +89,13 @@ impl PreviewImage {
             image: Arc::new(RenderImage::new(frames)),
             width,
             height,
+            source_width,
+            source_height,
         })
+    }
+
+    pub fn source_dimensions(&self) -> (u32, u32) {
+        (self.source_width, self.source_height)
     }
 }
 
@@ -80,11 +123,16 @@ fn magnified(frame: &Frame, zoom: u32) -> Vec<u8> {
 pub struct Preview {
     image: Result<PreviewImage, SharedString>,
     backdrop: Backdrop,
+    zoom: u32,
 }
 
 impl Preview {
-    pub fn new(image: Result<PreviewImage, SharedString>, backdrop: Backdrop) -> Self {
-        Self { image, backdrop }
+    pub fn new(image: Result<PreviewImage, SharedString>, backdrop: Backdrop, zoom: u32) -> Self {
+        Self {
+            image,
+            backdrop,
+            zoom,
+        }
     }
 }
 
@@ -92,11 +140,16 @@ impl RenderOnce for Preview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let tokens = *cx.global::<PreviewTokens>();
         let theme = cx.theme();
-        let backdrop: Hsla = match self.backdrop {
+        let backdrop_color: Hsla = match self.backdrop {
             Backdrop::Dark => tokens.dark,
+            Backdrop::Mid => tokens.mid,
             Backdrop::Light => tokens.light,
+            Backdrop::Grid => tokens.grid_bg,
         };
         let scale = window.scale_factor();
+        let zoom = self.zoom;
+        let show_grid = self.backdrop == Backdrop::Grid;
+
         let content = match &self.image {
             Ok(preview) => img(preview.image.clone())
                 .w(px(preview.width as f32 / scale))
@@ -111,16 +164,86 @@ impl RenderOnce for Preview {
                 .child(error.clone())
                 .into_any_element(),
         };
+
+        let grid_layer = show_grid.then(|| {
+            let line_color = tokens.grid_line;
+            let axis_color = tokens.grid_axis;
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let step = (f32::from(zoom as u16) * 4.0).clamp(12.0, 32.0);
+                    let cx_pos = bounds.center().x;
+                    let cy_pos = bounds.center().y;
+                    let line_w = px(1.0);
+
+                    let mut offset = step;
+                    while cx_pos - px(offset) >= bounds.left()
+                        || cx_pos + px(offset) <= bounds.right()
+                    {
+                        for x in [cx_pos - px(offset), cx_pos + px(offset)] {
+                            if x >= bounds.left() && x <= bounds.right() {
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(x, bounds.top()),
+                                        size(line_w, bounds.size.height),
+                                    ),
+                                    line_color,
+                                ));
+                            }
+                        }
+                        offset += step;
+                    }
+                    let mut offset = step;
+                    while cy_pos - px(offset) >= bounds.top()
+                        || cy_pos + px(offset) <= bounds.bottom()
+                    {
+                        for y in [cy_pos - px(offset), cy_pos + px(offset)] {
+                            if y >= bounds.top() && y <= bounds.bottom() {
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(bounds.left(), y),
+                                        size(bounds.size.width, line_w),
+                                    ),
+                                    line_color,
+                                ));
+                            }
+                        }
+                        offset += step;
+                    }
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(cx_pos, bounds.top()),
+                            size(line_w, bounds.size.height),
+                        ),
+                        axis_color,
+                    ));
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(bounds.left(), cy_pos),
+                            size(bounds.size.width, line_w),
+                        ),
+                        axis_color,
+                    ));
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full()
+        });
+
         h_flex()
+            .relative()
             .w_full()
-            .h(rems(13.))
+            .h(rems(13.0))
             .flex_none()
             .justify_center()
+            .items_center()
             .overflow_hidden()
             .rounded(theme.radius_lg)
             .border_1()
             .border_color(theme.border)
-            .bg(backdrop)
+            .bg(backdrop_color)
+            .children(grid_layer)
             .child(content)
     }
 }

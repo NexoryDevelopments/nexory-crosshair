@@ -151,6 +151,10 @@ fn layer(shape: Shape, color: Rgb) -> Layer {
             half: false,
         },
         visible: true,
+        offset_x: 0,
+        offset_y: 0,
+        rotation: 0,
+        crisp: false,
     }
 }
 

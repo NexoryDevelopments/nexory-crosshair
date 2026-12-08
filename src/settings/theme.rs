@@ -24,10 +24,19 @@ pub const AMBER: u32 = 0xD8_A1_5D;
 pub const EMERALD: u32 = 0x74_B5_7E;
 pub const SLATE: u32 = 0x8D_A2_B8;
 
+pub const GRAPHITE_MID: u32 = 0x3A_3D_40;
+pub const GRAPHITE_GRID_BG: u32 = 0x11_11_10;
+pub const GRAPHITE_GRID_LINE: u32 = 0x1E_1E_1C;
+pub const GRAPHITE_GRID_AXIS: u32 = 0x2F_2F_2B;
+
 #[derive(Clone, Copy)]
 pub struct PreviewTokens {
     pub dark: Hsla,
+    pub mid: Hsla,
     pub light: Hsla,
+    pub grid_bg: Hsla,
+    pub grid_line: Hsla,
+    pub grid_axis: Hsla,
 }
 
 impl Global for PreviewTokens {}
@@ -117,7 +126,11 @@ pub fn apply_graphite_theme(cx: &mut App) {
     });
     cx.set_global(PreviewTokens {
         dark: rgb(GRAPHITE_950).into(),
+        mid: rgb(GRAPHITE_MID).into(),
         light: rgb(GRAPHITE_200).into(),
+        grid_bg: rgb(GRAPHITE_GRID_BG).into(),
+        grid_line: rgb(GRAPHITE_GRID_LINE).into(),
+        grid_axis: rgb(GRAPHITE_GRID_AXIS).into(),
     });
 }
 

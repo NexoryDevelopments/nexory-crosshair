@@ -2,7 +2,7 @@
 
 use anyhow::{Result, anyhow, bail};
 use resvg::tiny_skia::{
-    FillRule, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
+    FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +25,14 @@ pub struct Layer {
     pub alpha: u8,
     pub outline: Outline,
     pub visible: bool,
+    #[serde(default)]
+    pub offset_x: i8,
+    #[serde(default)]
+    pub offset_y: i8,
+    #[serde(default)]
+    pub rotation: u16,
+    #[serde(default)]
+    pub crisp: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +68,24 @@ pub enum Shape {
         #[serde(default)]
         closed: bool,
     },
+    Chevron {
+        length: u8,
+        thickness: u8,
+        #[serde(default = "default_chevron_angle")]
+        angle: u8,
+        #[serde(default)]
+        gap: i8,
+    },
+    Diamond {
+        gap: u8,
+        thickness: u8,
+        #[serde(default)]
+        filled: bool,
+    },
+}
+
+fn default_chevron_angle() -> u8 {
+    90
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +112,9 @@ pub struct Rgb(pub [u8; 3]);
 
 pub const MAX_SIZE: u8 = 200;
 pub const MAX_OUTLINE: u8 = 12;
+pub const MAX_LAYER_OFFSET: i8 = 64;
+pub const MIN_CHEVRON_ANGLE: u8 = 30;
+pub const MAX_CHEVRON_ANGLE: u8 = 150;
 
 impl Default for Arms {
     fn default() -> Self {
@@ -125,6 +154,10 @@ impl Default for Layer {
             alpha: 255,
             outline: Outline::default(),
             visible: true,
+            offset_x: 0,
+            offset_y: 0,
+            rotation: 0,
+            crisp: false,
         }
     }
 }
@@ -144,11 +177,20 @@ pub enum ShapeKind {
     Dot,
     Ring,
     Brackets,
+    Chevron,
+    Diamond,
 }
 
 #[cfg(any(feature = "settings-ui", test))]
 impl ShapeKind {
-    pub const ALL: [Self; 4] = [Self::Lines, Self::Dot, Self::Ring, Self::Brackets];
+    pub const ALL: [Self; 6] = [
+        Self::Lines,
+        Self::Dot,
+        Self::Ring,
+        Self::Brackets,
+        Self::Chevron,
+        Self::Diamond,
+    ];
 
     #[cfg(feature = "settings-ui")]
     pub fn label(self) -> &'static str {
@@ -157,6 +199,8 @@ impl ShapeKind {
             Self::Dot => "Dot",
             Self::Ring => "Ring",
             Self::Brackets => "Brackets",
+            Self::Chevron => "Chevron",
+            Self::Diamond => "Diamond",
         }
     }
 }
@@ -169,6 +213,8 @@ impl Shape {
             Self::Dot { .. } => ShapeKind::Dot,
             Self::Ring { .. } => ShapeKind::Ring,
             Self::Brackets { .. } => ShapeKind::Brackets,
+            Self::Chevron { .. } => ShapeKind::Chevron,
+            Self::Diamond { .. } => ShapeKind::Diamond,
         }
     }
 }
@@ -193,6 +239,17 @@ impl Layer {
                 thickness: 2,
                 closed: false,
             },
+            ShapeKind::Chevron => Shape::Chevron {
+                length: 8,
+                thickness: 2,
+                angle: 90,
+                gap: 0,
+            },
+            ShapeKind::Diamond => Shape::Diamond {
+                gap: 7,
+                thickness: 2,
+                filled: false,
+            },
         };
         Self {
             shape,
@@ -200,6 +257,10 @@ impl Layer {
             alpha: 255,
             outline: Outline::default(),
             visible: true,
+            offset_x: 0,
+            offset_y: 0,
+            rotation: 0,
+            crisp: false,
         }
     }
 }
@@ -258,14 +319,42 @@ impl Design {
                         thickness: s_nonzero(thickness),
                         closed,
                     },
+                    Shape::Chevron {
+                        length,
+                        thickness,
+                        angle,
+                        gap,
+                    } => Shape::Chevron {
+                        length: s_nonzero(length),
+                        thickness: s_nonzero(thickness),
+                        angle,
+                        gap: si(gap),
+                    },
+                    Shape::Diamond {
+                        gap,
+                        thickness,
+                        filled,
+                    } => Shape::Diamond {
+                        gap: if filled { s_nonzero(gap) } else { s(gap) },
+                        thickness: s_nonzero(thickness),
+                        filled,
+                    },
                 };
                 let outline = Outline {
                     width: s_nonzero(layer.outline.width).min(MAX_OUTLINE * 2),
                     ..layer.outline
                 };
+                let scale_offset = |v: i8| {
+                    (f32::from(v) * factor)
+                        .round()
+                        .clamp(-f32::from(MAX_LAYER_OFFSET), f32::from(MAX_LAYER_OFFSET))
+                        as i8
+                };
                 Layer {
                     shape,
                     outline,
+                    offset_x: scale_offset(layer.offset_x),
+                    offset_y: scale_offset(layer.offset_y),
                     ..layer.clone()
                 }
             })
@@ -295,6 +384,10 @@ impl Design {
             alpha: g.rgba[3],
             outline,
             visible: true,
+            offset_x: 0,
+            offset_y: 0,
+            rotation: 0,
+            crisp: false,
         };
         let mut layers = Vec::new();
         if t > 0 {
@@ -338,6 +431,9 @@ impl Design {
         self.layers.truncate(MAX_LAYERS);
         for layer in &mut self.layers {
             layer.outline.width = layer.outline.width.min(MAX_OUTLINE);
+            layer.offset_x = layer.offset_x.clamp(-MAX_LAYER_OFFSET, MAX_LAYER_OFFSET);
+            layer.offset_y = layer.offset_y.clamp(-MAX_LAYER_OFFSET, MAX_LAYER_OFFSET);
+            layer.rotation %= 360;
             let cap = |v: &mut u8| *v = (*v).min(MAX_SIZE);
             match &mut layer.shape {
                 Shape::Lines {
@@ -370,6 +466,21 @@ impl Design {
                 } => {
                     cap(gap);
                     cap(length);
+                    cap(thickness);
+                }
+                Shape::Chevron {
+                    length,
+                    thickness,
+                    angle,
+                    gap,
+                } => {
+                    cap(length);
+                    cap(thickness);
+                    *angle = (*angle).clamp(MIN_CHEVRON_ANGLE, MAX_CHEVRON_ANGLE);
+                    *gap = (*gap).max(-64);
+                }
+                Shape::Diamond { gap, thickness, .. } => {
+                    cap(gap);
                     cap(thickness);
                 }
             }
@@ -433,6 +544,8 @@ fn design_origin(layers: &[&Layer]) -> f32 {
             Shape::Lines { thickness, .. }
             | Shape::Ring { thickness, .. }
             | Shape::Brackets { thickness, .. }
+            | Shape::Chevron { thickness, .. }
+            | Shape::Diamond { thickness, .. }
                 if thickness > 0 =>
             {
                 Some(thickness % 2)
@@ -582,7 +695,119 @@ fn pieces(shape: &Shape, origin: f32) -> Vec<Piece> {
                 .map(|r| Piece::Rect(r.map(|v| v as f32)))
                 .collect()
         }
+        Shape::Chevron {
+            length,
+            thickness,
+            angle,
+            gap,
+        } => {
+            if length == 0 || thickness == 0 {
+                return Vec::new();
+            }
+            chevron(
+                origin,
+                f32::from(length),
+                f32::from(thickness),
+                f32::from(angle.clamp(MIN_CHEVRON_ANGLE, MAX_CHEVRON_ANGLE)),
+                f32::from(gap),
+            )
+            .map(Piece::Path)
+            .into_iter()
+            .collect()
+        }
+        Shape::Diamond {
+            gap,
+            thickness,
+            filled,
+        } => diamond(origin, f32::from(gap), f32::from(thickness), filled)
+            .map(Piece::Path)
+            .into_iter()
+            .collect(),
     }
+}
+
+fn transform_pieces(pieces: Vec<Piece>, layer: &Layer, origin: f32) -> Vec<Piece> {
+    let angle = layer.rotation % 360;
+    let (dx, dy) = (f32::from(layer.offset_x), f32::from(layer.offset_y));
+    if angle == 0 && layer.offset_x == 0 && layer.offset_y == 0 {
+        return pieces;
+    }
+    let rot = (angle != 0).then(|| Transform::from_rotate_at(f32::from(angle), origin, origin));
+    let shift =
+        (layer.offset_x != 0 || layer.offset_y != 0).then(|| Transform::from_translate(dx, dy));
+    pieces
+        .into_iter()
+        .filter_map(|piece| {
+            if let Some(rot) = rot {
+                let mut path = piece.path()?.transform(rot)?;
+                if let Some(shift) = shift {
+                    path = path.transform(shift)?;
+                }
+                return Some(Piece::Path(path));
+            }
+            match piece {
+                Piece::Rect([l, t, r, b]) => Some(Piece::Rect([l + dx, t + dy, r + dx, b + dy])),
+                Piece::Path(p) => Some(Piece::Path(match shift {
+                    Some(shift) => p.transform(shift)?,
+                    None => p,
+                })),
+            }
+        })
+        .collect()
+}
+
+fn chevron(c: f32, length: f32, thickness: f32, angle_deg: f32, gap: f32) -> Option<Path> {
+    let half_angle = angle_deg.to_radians() / 2.0;
+    let (s, cs) = half_angle.sin_cos();
+    let apex_y = c + gap;
+    let dx = length * s;
+    let dy = length * cs;
+    let mut pb = PathBuilder::new();
+    pb.move_to(c - dx, apex_y + dy);
+    pb.line_to(c, apex_y);
+    pb.line_to(c + dx, apex_y + dy);
+    pb.finish()?.stroke(
+        &Stroke {
+            width: thickness,
+            line_join: LineJoin::Miter,
+            line_cap: LineCap::Butt,
+            miter_limit: 6.0,
+            ..Stroke::default()
+        },
+        1.0,
+    )
+}
+
+fn diamond(c: f32, gap: f32, thickness: f32, filled: bool) -> Option<Path> {
+    if filled {
+        let r = gap.max(1.0);
+        let mut pb = PathBuilder::new();
+        pb.move_to(c, c - r);
+        pb.line_to(c + r, c);
+        pb.line_to(c, c + r);
+        pb.line_to(c - r, c);
+        pb.close();
+        return pb.finish();
+    }
+    if thickness <= 0.0 {
+        return None;
+    }
+    let r = (gap + thickness / 2.0).max(thickness / 2.0 + 0.5);
+    let mut pb = PathBuilder::new();
+    pb.move_to(c, c - r);
+    pb.line_to(c + r, c);
+    pb.line_to(c, c + r);
+    pb.line_to(c - r, c);
+    pb.close();
+    pb.finish()?.stroke(
+        &Stroke {
+            width: thickness,
+            line_join: LineJoin::Miter,
+            miter_limit: 4.0,
+            ..Stroke::default()
+        },
+        1.0,
+    )
 }
 
 fn pointed_arm([l, t, rr, b]: [f32; 4], (dx, dy): (i32, i32)) -> Option<Path> {
@@ -668,10 +893,10 @@ fn paint(rgb: Rgb, alpha: u8) -> Paint<'static> {
     paint
 }
 
-fn coverage(paths: &[Path], size: u32, tf: Transform) -> Result<Mask> {
+fn coverage(paths: &[Path], size: u32, tf: Transform, anti_alias: bool) -> Result<Mask> {
     let mut mask = Mask::new(size, size).ok_or_else(|| anyhow!("allocating a mask"))?;
     for path in paths {
-        mask.fill_path(path, FillRule::Winding, true, tf);
+        mask.fill_path(path, FillRule::Winding, anti_alias, tf);
     }
     Ok(mask)
 }
@@ -681,7 +906,7 @@ pub fn render(design: &Design) -> Result<Canvas> {
     let origin = design_origin(&visible);
     let layers: Vec<(&Layer, Vec<Piece>)> = visible
         .into_iter()
-        .map(|l| (l, pieces(&l.shape, origin)))
+        .map(|l| (l, transform_pieces(pieces(&l.shape, origin), l, origin)))
         .collect();
 
     let mut extent = 1.0f32;
@@ -709,14 +934,16 @@ pub fn render(design: &Design) -> Result<Canvas> {
     let tf = Transform::from_translate(extent as f32, extent as f32);
     let full = Rect::from_xywh(0.0, 0.0, size as f32, size as f32).expect("non-empty canvas");
 
-    let bodies: Vec<Path> = layers
-        .iter()
-        .flat_map(|(_, pieces)| pieces.iter().filter_map(Piece::path))
-        .collect();
-    let mut outside_bodies = coverage(&bodies, size, tf)?;
+    let mut outside_bodies = Mask::new(size, size).ok_or_else(|| anyhow!("allocating a mask"))?;
+    for (layer, pieces) in &layers {
+        let anti_alias = !layer.crisp;
+        for path in pieces.iter().filter_map(Piece::path) {
+            outside_bodies.fill_path(&path, FillRule::Winding, anti_alias, tf);
+        }
+    }
     outside_bodies.invert();
 
-    let mut groups: Vec<((Rgb, u8), Vec<Path>)> = Vec::new();
+    let mut groups: Vec<((Rgb, u8, bool), Vec<Path>)> = Vec::new();
     for (layer, pieces) in &layers {
         let o = layer.outline;
         if o.width == 0 || o.alpha == 0 {
@@ -726,14 +953,14 @@ pub fn render(design: &Design) -> Result<Canvas> {
         let paths = pieces.iter().filter_map(|p| p.outline(w, o.half));
         match groups
             .iter_mut()
-            .find(|(key, _)| *key == (o.color, o.alpha))
+            .find(|(key, _)| *key == (o.color, o.alpha, layer.crisp))
         {
             Some((_, group)) => group.extend(paths),
-            None => groups.push(((o.color, o.alpha), paths.collect())),
+            None => groups.push(((o.color, o.alpha, layer.crisp), paths.collect())),
         }
     }
-    for ((color, alpha), paths) in groups {
-        let mut mask = coverage(&paths, size, tf)?;
+    for ((color, alpha, crisp), paths) in groups {
+        let mut mask = coverage(&paths, size, tf, !crisp)?;
         for (m, keep) in mask.data_mut().iter_mut().zip(outside_bodies.data()) {
             *m = ((u16::from(*m) * u16::from(*keep) + 127) / 255) as u8;
         }
@@ -750,7 +977,7 @@ pub fn render(design: &Design) -> Result<Canvas> {
             continue;
         }
         let paths: Vec<Path> = pieces.iter().filter_map(Piece::path).collect();
-        let mask = coverage(&paths, size, tf)?;
+        let mask = coverage(&paths, size, tf, !layer.crisp)?;
         pixmap.fill_rect(
             full,
             &paint(layer.color, layer.alpha),
@@ -1097,5 +1324,41 @@ mod tests {
         let design = Design::default();
         let text = toml::to_string(&design).unwrap();
         assert_eq!(toml::from_str::<Design>(&text).unwrap(), design);
+    }
+
+    #[test]
+    fn layer_offset_and_rotation_shift_rendered_pixels() {
+        let mut dot = Layer::new(ShapeKind::Dot);
+        dot.shape = Shape::Dot {
+            size: 2,
+            round: false,
+        };
+        dot.outline.width = 0;
+        dot.offset_x = 5;
+        dot.offset_y = -4;
+        let (cx, cy) = centroid(&Design { layers: vec![dot] });
+        assert!((cx - 5.0).abs() < 0.2 && (cy - (-4.0)).abs() < 0.2);
+
+        let mut chev = Layer::new(ShapeKind::Chevron);
+        chev.rotation = 180;
+        let f = draw(&Design { layers: vec![chev] });
+        assert!(f.bgra.iter().any(|&b| b != 0));
+    }
+
+    #[test]
+    fn crisp_mode_disables_partial_alpha_on_diagonals() {
+        let mut x = Layer::new(ShapeKind::Lines);
+        x.rotation = 45;
+        x.outline.width = 0;
+        x.crisp = true;
+        let f = draw(&Design { layers: vec![x] });
+        assert!(f.bgra.iter().any(|&b| b != 0));
+        for px in f.bgra.as_chunks::<4>().0 {
+            assert!(
+                px[3] == 0 || px[3] == 255,
+                "expected hard pixel alpha, got {}",
+                px[3]
+            );
+        }
     }
 }

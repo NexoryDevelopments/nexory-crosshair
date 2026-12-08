@@ -23,7 +23,13 @@ use crate::win;
 const SETTINGS_MUTEX: &str = "Local\\NexoryCrosshair.Settings";
 pub const WINDOW_TITLE: &str = "Nexory Crosshair Settings";
 
-gpui_kit::assets::icon_assets!(SettingsIcons, [Crosshair, Image, Keyboard, Trash]);
+gpui_kit::assets::icon_assets!(
+    SettingsIcons,
+    [
+        ChevronUp, Circle, Crosshair, Diamond, Dot, Grid2x2, Image, Keyboard, Link2, RotateCw,
+        Scan, Trash, Unlink2,
+    ]
+);
 
 struct Assets;
 

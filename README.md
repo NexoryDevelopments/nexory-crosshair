@@ -8,7 +8,7 @@ A lightweight, injection-free crosshair overlay for Windows.
 
 ## What's included
 
-- **Crosshair designer** — Stack lines, dots, rings, and brackets with per-layer color, opacity, and outline, previewed live on screen.
+- **Crosshair designer** — Stack lines, dots, rings, brackets, chevrons, and diamonds with per-layer rotation, offset, color, opacity, and outline, previewed live up to 8× with dark, mid, light, and grid backdrops.
 - **Shareable codes** — Every designed crosshair encodes into a self-contained `NEXORY-` code (no server or account needed). Also imports CS2 and CS:GO share codes (`CS…`, `CSGO-…`), PNG, WebP, SVG, and animated GIFs, plus built-in presets.
 - **Auto-show** — Optionally shows the crosshair only while a game is focused using Discord's public detectable-games list and per-app overrides.
 - **Global hotkeys** — Toggle visibility, cycle crosshairs, and nudge position by 1 px without leaving your game.
@@ -22,17 +22,15 @@ A lightweight, injection-free crosshair overlay for Windows.
 
 Settings are stored in `%APPDATA%\NexoryCrosshair\config.toml`. For portable mode, place a `config.toml` next to `Nexory Crosshair.exe`.
 
-### Default hotkeys
+### Global shortcuts
 
-| Action | Shortcut |
-|---|---|
-| Show / hide crosshair | `Alt+Shift+X` |
-| Next / previous crosshair | `Alt+Shift+N` / `Alt+Shift+B` |
-| Nudge 1 px (hold to repeat) | `Alt+Shift+Arrow keys` |
-| Reset offset | `Alt+Shift+R` |
-| Open settings | `Alt+Shift+S` |
+Global shortcuts are **off by default** with no keybinds set. Enable them in **Settings → Shortcuts** and bind only the actions you want (for example `Alt+Shift+X`, `Ctrl+Alt+F9`, or `Alt+Shift+Up`):
 
-All shortcuts can be changed or disabled in **Settings → Shortcuts**.
+- Show / hide crosshair
+- Next / previous preset
+- Nudge 1 px up, down, left, or right (hold to repeat)
+- Reset offset
+- Open settings
 
 ## How it works
 
