@@ -12,7 +12,7 @@ A lightweight, injection-free crosshair overlay for Windows.
 - **Shareable codes** — Every designed crosshair encodes into a self-contained `NEXORY-` code (no server or account needed). Also imports CS2 and CS:GO share codes (`CS…`, `CSGO-…`), PNG, WebP, SVG, and animated GIFs, plus built-in presets.
 - **Auto-show** — Optionally shows the crosshair only while a game is focused using Discord's public detectable-games list and per-app overrides.
 - **Global hotkeys** — Toggle visibility, cycle crosshairs, and nudge position by 1 px without leaving your game.
-- **Lightweight** — ~1.5 MB RAM and 0% CPU while idle. Runs from the system tray with optional **Start with Windows** and **Start minimized**.
+- **Lightweight** — ~0.5-1.5 MB RAM and 0% CPU while idle. Runs from the system tray with optional **Start with Windows** and **Start minimized**.
 
 ## Getting started
 
